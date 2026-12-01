@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>撮影日スタンプ</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1e1e1e; --sub:#6b6b6b; --line:#e3e1dc; --accent:#e07b00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161616; --card:#222; --ink:#eee; --sub:#9a9a9a; --line:#333; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 -apple-system, "Hiragino Sans", "Segoe UI", sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .lead { color:var(--sub); font-size:14px; margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:12px 16px; }
+  @media (max-width:520px){ .grid { grid-template-columns:1fr; } }
+  label { font-size:13px; color:var(--sub); display:block; margin-bottom:4px; }
+  select, input[type=range] { width:100%; }
+  select { font-size:15px; padding:6px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  input[type=color] { width:56px; height:34px; border:1px solid var(--line); border-radius:8px; padding:2px; background:var(--card); }
+  .btn { display:inline-block; font-size:15px; padding:10px 16px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .muted { color:var(--sub); font-size:13px; }
+  #log { font:13px/1.55 ui-monospace, Menlo, monospace; white-space:pre-wrap; max-height:260px; overflow:auto; margin:0; }
+  .warn { color:#c0392b; }
+  #results a { display:block; font-size:14px; margin:2px 0; color:var(--accent); }
+  #preview { max-width:100%; border-radius:8px; display:none; margin-top:10px; }
+  .hide { display:none !important; }
+  .path { font-size:13px; color:var(--sub); }
+</style>
+</head>
+<body>
+<main>
+  <h1>撮影日スタンプ</h1>
+  <p class="lead">写真の右下に撮影日を入れます。日付まわりの小さな範囲以外は、画素も色も元のまま（JPEG の圧縮データをそのままコピー）。写真はこの端末内だけで処理され、どこにも送信されません。</p>
+
+  <section class="card">
+    <h2>見た目</h2>
+    <div class="grid">
+      <div>
+        <label for="fmt">日付の書式</label>
+        <select id="fmt">
+          <option value="Y.M.D">2026.10.15</option>
+          <option value="'y M D">'26 10 15（フィルム風）</option>
+          <option value="Y/M/D">2026/10/15</option>
+          <option value="Y-M-D">2026-10-15</option>
+          <option value="Y年n月j日">2026年10月15日</option>
+        </select>
+      </div>
+      <div>
+        <label for="color">文字色</label>
+        <div class="row"><input type="color" id="color" value="#ff8c00"><label class="row" style="margin:0"><input type="checkbox" id="shadow" checked>&nbsp;影をつける</label></div>
+      </div>
+      <div>
+        <label for="size">文字の大きさ：<span id="sizeVal"></span></label>
+        <input type="range" id="size" min="2" max="7" step="0.5" value="3.5">
+      </div>
+      <div>
+        <label for="margin">右下からの余白：<span id="marginVal"></span></label>
+        <input type="range" id="margin" min="1" max="8" step="0.5" value="3">
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="folderCard">
+    <h2>フォルダで処理（Mac の Chrome / Edge）</h2>
+    <p class="muted" style="margin-top:-6px">入力フォルダの JPEG を出力フォルダへ書き出します。出力先に同名ファイルがあれば上書きせずスキップします。</p>
+    <div class="row" style="margin-bottom:6px"><button class="btn" id="pickIn">入力フォルダを選ぶ</button><span class="path" id="inName">未選択</span></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn" id="pickOut">出力フォルダを選ぶ</button><span class="path" id="outName">未選択</span></div>
+    <button class="btn primary" id="runFolder" disabled>実行</button>
+  </section>
+
+  <section class="card">
+    <h2 id="fileTitle">写真を選んで処理</h2>
+    <p class="muted" style="margin-top:-6px">iPad では「ファイル」アプリから選ぶのがおすすめです（写真アプリ経由だと EXIF が削られて撮影日が読めないことがあります）。</p>
+    <div class="row">
+      <label class="btn primary" style="margin:0;color:#fff">写真を選ぶ<input type="file" id="files" accept=".jpg,.jpeg,image/jpeg" multiple class="hide"></label>
+      <button class="btn hide" id="zipAll">まとめて ZIP で保存</button>
+      <button class="btn hide" id="shareAll">写真に保存 / 共有</button>
+      <button class="btn hide" id="dlAll">1枚ずつダウンロード</button>
+    </div>
+    <div id="results"></div>
+  </section>
+
+  <section class="card">
+    <h2>ログ</h2>
+    <pre id="log">待機中</pre>
+    <canvas id="preview"></canvas>
+  </section>
+</main>
+
+<script>
+// ============================================================
+// JPEG 係数レベル処理（デコード：baseline / progressive、エンコード：baseline 最適ハフマン）
+// 画素に戻さずに DCT 係数を読み書きするため、触らないブロックは完全に元のまま
+// ============================================================
+const JpegCore = (() => {
+  const ZZ = new Int32Array([
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48,
+    41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22,
+    15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55,
+    62, 63]);
+
+  // ---------------- ハフマン表（デコード用） ----------------
+  function buildDecodeTable(counts, values) {
+    const maxcode = new Int32Array(18).fill(-1), valptr = new Int32Array(17), mincode = new Int32Array(17);
+    // 8bit 先読み表
+    const look = new Int32Array(256).fill(0); // (len<<8)|value, len=0 は未収録
+    let code = 0, k = 0;
+    for (let l = 1; l <= 16; l++) {
+      valptr[l] = k; mincode[l] = code;
+      for (let i = 0; i < counts[l - 1]; i++) {
+        if (l <= 8) {
+          const base = code << (8 - l);
+          for (let j = 0; j < (1 << (8 - l)); j++) look[base + j] = (l << 8) | values[k];
+        }
+        code++; k++;
+      }
+      maxcode[l] = counts[l - 1] ? code - 1 : -1;
+      code <<= 1;
+    }
+    maxcode[17] = 0x7fffffff;
+    return { maxcode, valptr, mincode, values, look };
+  }
+
+  // ---------------- パーサ ----------------
+  function u16(d, o) { return (d[o] << 8) | d[o + 1]; }
+
+  function decode(data) {
+    if (u16(data, 0) !== 0xFFD8) throw new Error("JPEG ではありません");
+    let offset = 2;
+    const qt = [];            // id -> Int32Array(64) natural order
+    const dcTables = [], acTables = [];
+    let frame = null, resetInterval = 0;
+    const headerSegments = []; // APPn/COM（SOF より前）をそのまま保持
+    let adobe = null;
+
+    while (offset < data.length) {
+      if (data[offset] !== 0xFF) { offset++; continue; }
+      const marker = u16(data, offset);
+      if (marker === 0xFFFF) { offset++; continue; }
+      offset += 2;
+      if (marker === 0xFFD9) break; // EOI
+      if (marker >= 0xFFD0 && marker <= 0xFFD7) continue;
+      const len = u16(data, offset);
+      const seg = data.subarray(offset + 2, offset + len);
+      const next = offset + len;
+
+      if ((marker >= 0xFFE0 && marker <= 0xFFEF) || marker === 0xFFFE) {
+        if (!frame) {
+          const isMPF = marker === 0xFFE2 && seg[0] === 0x4D && seg[1] === 0x50 && seg[2] === 0x46 && seg[3] === 0;
+          if (!isMPF) headerSegments.push({ marker, bytes: data.slice(offset - 2, next) });
+          if (marker === 0xFFEE && seg[0] === 0x41 && seg[1] === 0x64 && seg[2] === 0x6F && seg[3] === 0x62 && seg[4] === 0x65) adobe = { transform: seg[11] };
+        }
+      } else if (marker === 0xFFDB) { // DQT
+        let p = 0;
+        while (p < seg.length) {
+          const pq = seg[p] >> 4, id = seg[p] & 15; p++;
+          const t = new Int32Array(64);
+          for (let k = 0; k < 64; k++) {
+            t[ZZ[k]] = pq ? u16(seg, p + 2 * k) : seg[p + k];
+          }
+          p += pq ? 128 : 64;
+          qt[id] = t;
+        }
+      } else if (marker === 0xFFC4) { // DHT
+        let p = 0;
+        while (p < seg.length) {
+          const tc = seg[p] >> 4, th = seg[p] & 15; p++;
+          const counts = Array.from(seg.subarray(p, p + 16)); p += 16;
+          const n = counts.reduce((a, b) => a + b, 0);
+          const values = seg.slice(p, p + n); p += n;
+          (tc === 0 ? dcTables : acTables)[th] = buildDecodeTable(counts, values);
+        }
+      } else if (marker === 0xFFDD) {
+        resetInterval = u16(seg, 0);
+      } else if (marker === 0xFFC0 || marker === 0xFFC1 || marker === 0xFFC2) {
+        if (frame) throw new Error("複数フレームには未対応です");
+        const precision = seg[0];
+        if (precision !== 8) throw new Error("8bit 以外の JPEG には未対応です");
+        const H = u16(seg, 1), W = u16(seg, 3), nc = seg[5];
+        if (nc !== 1 && nc !== 3) throw new Error("グレースケール / カラー(3成分) 以外には未対応です");
+        const comps = [];
+        for (let i = 0; i < nc; i++) {
+          const b = 6 + i * 3;
+          comps.push({ id: seg[b], h: nc === 1 ? 1 : seg[b + 1] >> 4, v: nc === 1 ? 1 : seg[b + 1] & 15, tq: seg[b + 2] });
+        }
+        const hmax = Math.max(...comps.map(c => c.h)), vmax = Math.max(...comps.map(c => c.v));
+        const mcusPerLine = Math.ceil(W / (8 * hmax)), mcusPerColumn = Math.ceil(H / (8 * vmax));
+        for (const c of comps) {
+          c.blocksPerLine = Math.ceil(Math.ceil(W * c.h / hmax) / 8);
+          c.blocksPerColumn = Math.ceil(Math.ceil(H * c.v / vmax) / 8);
+          c.bplMcu = mcusPerLine * c.h;
+          c.bpcMcu = mcusPerColumn * c.v;
+          c.coef = new Int16Array(c.bplMcu * c.bpcMcu * 64);
+        }
+        frame = { W, H, comps, hmax, vmax, mcusPerLine, mcusPerColumn, progressive: marker === 0xFFC2 };
+      } else if (marker === 0xFFDA) { // SOS
+        if (!frame) throw new Error("SOF より前に SOS があります");
+        const ns = seg[0];
+        const scomps = [];
+        for (let i = 0; i < ns; i++) {
+          const cid = seg[1 + 2 * i], tbl = seg[2 + 2 * i];
+          const c = frame.comps.find(x => x.id === cid);
+          c.dcT = dcTables[tbl >> 4]; c.acT = acTables[tbl & 15];
+          scomps.push(c);
+        }
+        const p = 1 + 2 * ns;
+        const Ss = seg[p], Se = seg[p + 1], Ah = seg[p + 2] >> 4, Al = seg[p + 2] & 15;
+        offset = decodeScan(data, next, frame, scomps, resetInterval, Ss, Se, Ah, Al);
+        continue;
+      } else if (marker >= 0xFFC3 && marker <= 0xFFCF && marker !== 0xFFC4 && marker !== 0xFFC8 && marker !== 0xFFCC) {
+        throw new Error("算術符号化・可逆 JPEG などには未対応です");
+      }
+      offset = next;
+    }
+    if (!frame) throw new Error("画像データが見つかりません");
+    if (frame.comps.length === 3 && adobe && adobe.transform === 0) throw new Error("RGB 形式の JPEG には未対応です");
+    for (const c of frame.comps) {
+      c.q = qt[c.tq];
+      if (!c.q) throw new Error("量子化テーブルがありません");
+    }
+    return { frame, headerSegments };
+  }
+
+  function decodeScan(data, offset, frame, components, resetInterval, Ss, Se, Ah, Al) {
+    const progressive = frame.progressive;
+    let bitsData = 0, bitsCount = 0;
+    let eobrun = 0, acState = 0, acNext = 0;
+    const len = data.length;
+
+    function readByte() {
+      if (offset >= len) return 0;
+      const b = data[offset];
+      if (b === 0xFF) {
+        const n = data[offset + 1];
+        if (n === 0) { offset += 2; return 0xFF; }
+        return 0; // マーカー到達：0 を供給し続ける（進めない）
+      }
+      offset++;
+      return b;
+    }
+    function readBit() {
+      if (bitsCount === 0) { bitsData = readByte(); bitsCount = 8; }
+      bitsCount--;
+      return (bitsData >> bitsCount) & 1;
+    }
+    function receive(n) { let v = 0; while (n-- > 0) v = (v << 1) | readBit(); return v; }
+    function extend(v, s) { return v < (1 << (s - 1)) ? v - (1 << s) + 1 : v; }
+    function receiveExtend(s) { return s === 0 ? 0 : extend(receive(s), s); }
+    function decodeHuff(t) {
+      // 先読み（ビット境界にまたがる場合は 1bit ずつ）
+      let code = 0;
+      for (let l = 1; l <= 16; l++) {
+        code = (code << 1) | readBit();
+        if (code <= t.maxcode[l]) return t.values[t.valptr[l] + code - t.mincode[l]];
+      }
+      throw new Error("ハフマン符号が不正です");
+    }
+
+    function decBaseline(c, o) {
+      const coef = c.coef;
+      const t = decodeHuff(c.dcT);
+      c.pred += receiveExtend(t);
+      coef[o] = c.pred;
+      let k = 1;
+      while (k < 64) {
+        const rs = decodeHuff(c.acT), s = rs & 15, r = rs >> 4;
+        if (s === 0) { if (r < 15) break; k += 16; continue; }
+        k += r;
+        if (k > 63) break;
+        coef[o + ZZ[k]] = receiveExtend(s);
+        k++;
+      }
+    }
+    function decDCFirst(c, o) {
+      const t = decodeHuff(c.dcT);
+      c.pred += receiveExtend(t) * (1 << Al);
+      c.coef[o] = c.pred;
+    }
+    function decDCSucc(c, o) { if (readBit()) c.coef[o] |= (1 << Al); }
+    function decACFirst(c, o) {
+      if (eobrun > 0) { eobrun--; return; }
+      let k = Ss;
+      while (k <= Se) {
+        const rs = decodeHuff(c.acT), s = rs & 15, r = rs >> 4;
+        if (s === 0) {
+          if (r < 15) { eobrun = receive(r) + (1 << r) - 1; break; }
+          k += 16; continue;
+        }
+        k += r;
+        if (k > 63) break;
+        c.coef[o + ZZ[k]] = receiveExtend(s) * (1 << Al);
+        k++;
+      }
+    }
+    function decACSucc(c, o) {
+      const coef = c.coef;
+      let k = Ss, r = 0;
+      const p1 = 1 << Al;
+      while (k <= Se) {
+        const z = o + ZZ[k];
+        const sign = coef[z] < 0 ? -1 : 1;
+        switch (acState) {
+          case 0: {
+            const rs = decodeHuff(c.acT), s = rs & 15;
+            r = rs >> 4;
+            if (s === 0) {
+              if (r < 15) { eobrun = receive(r) + (1 << r); acState = 4; }
+              else { r = 16; acState = 1; }
+            } else {
+              acNext = receiveExtend(s);
+              acState = r ? 2 : 3;
+            }
+            continue;
+          }
+          case 1: case 2:
+            if (coef[z]) coef[z] += sign * readBit() * p1;
+            else { r--; if (r === 0) acState = acState === 2 ? 3 : 0; }
+            break;
+          case 3:
+            if (coef[z]) coef[z] += sign * readBit() * p1;
+            else { coef[z] = acNext * p1; acState = 0; }
+            break;
+          case 4:
+            if (coef[z]) coef[z] += sign * readBit() * p1;
+            break;
+        }
+        k++;
+      }
+      if (acState === 4) { eobrun--; if (eobrun === 0) acState = 0; }
+    }
+
+    let fn;
+    if (progressive) {
+      if (Ss === 0) fn = Ah === 0 ? decDCFirst : decDCSucc;
+      else fn = Ah === 0 ? decACFirst : decACSucc;
+    } else fn = decBaseline;
+
+    const single = components.length === 1;
+    const c0 = components[0];
+    const total = single ? c0.blocksPerLine * c0.blocksPerColumn : frame.mcusPerLine * frame.mcusPerColumn;
+    let mcu = 0;
+    while (mcu < total) {
+      for (const c of components) c.pred = 0;
+      eobrun = 0; acState = 0;
+      const n = resetInterval ? Math.min(total - mcu, resetInterval) : total;
+      if (single) {
+        for (let i = 0; i < n; i++, mcu++) {
+          const br = Math.floor(mcu / c0.blocksPerLine), bc = mcu % c0.blocksPerLine;
+          fn(c0, (br * c0.bplMcu + bc) * 64);
+        }
+      } else {
+        for (let i = 0; i < n; i++, mcu++) {
+          const mr = Math.floor(mcu / frame.mcusPerLine), mc = mcu % frame.mcusPerLine;
+          for (const c of components) {
+            for (let y = 0; y < c.v; y++) for (let x = 0; x < c.h; x++) {
+              fn(c, ((mr * c.v + y) * c.bplMcu + mc * c.h + x) * 64);
+            }
+          }
+        }
+      }
+      // 次のマーカーへ
+      bitsCount = 0;
+      while (offset < len - 1 && !(data[offset] === 0xFF && data[offset + 1] !== 0 && data[offset + 1] !== 0xFF)) offset++;
+      if (offset >= len - 1) break;
+      const m = data[offset + 1];
+      if (m >= 0xD0 && m <= 0xD7) { offset += 2; continue; }
+      break;
+    }
+    return offset;
+  }
+
+  // ---------------- エンコード（baseline・最適ハフマン） ----------------
+  function bitSize(v) { v = v < 0 ? -v : v; let s = 0; while (v) { s++; v >>= 1; } return s; }
+
+  function genOptimal(freqIn) {
+    const freq = new Float64Array(257);
+    for (let i = 0; i < 256; i++) freq[i] = freqIn[i];
+    freq[256] = 1;
+    const codesize = new Int32Array(257), others = new Int32Array(257).fill(-1);
+    for (;;) {
+      let c1 = -1, v = Infinity;
+      for (let i = 0; i <= 256; i++) if (freq[i] && freq[i] <= v) { v = freq[i]; c1 = i; }
+      let c2 = -1; v = Infinity;
+      for (let i = 0; i <= 256; i++) if (freq[i] && freq[i] <= v && i !== c1) { v = freq[i]; c2 = i; }
+      if (c2 < 0) break;
+      freq[c1] += freq[c2]; freq[c2] = 0;
+      codesize[c1]++; while (others[c1] >= 0) { c1 = others[c1]; codesize[c1]++; }
+      others[c1] = c2;
+      codesize[c2]++; while (others[c2] >= 0) { c2 = others[c2]; codesize[c2]++; }
+    }
+    const bits = new Int32Array(33);
+    for (let i = 0; i <= 256; i++) if (codesize[i]) bits[codesize[i]]++;
+    for (let i = 32; i > 16; i--) {
+      while (bits[i] > 0) {
+        let j = i - 2; while (bits[j] === 0) j--;
+        bits[i] -= 2; bits[i - 1]++; bits[j + 1] += 2; bits[j]--;
+      }
+    }
+    let i = 16; while (bits[i] === 0) i--; bits[i]--;
+    const vals = [];
+    for (let l = 1; l <= 32; l++) for (let j = 0; j < 256; j++) if (codesize[j] === l) vals.push(j);
+    const counts = Array.from(bits.subarray(1, 17));
+    // 符号表
+    const ehufco = new Int32Array(256), ehufsi = new Int32Array(256);
+    let code = 0, k = 0;
+    for (let l = 1; l <= 16; l++) {
+      for (let n = 0; n < counts[l - 1]; n++) { ehufco[vals[k]] = code; ehufsi[vals[k]] = l; code++; k++; }
+      code <<= 1;
+    }
+    return { counts, vals, ehufco, ehufsi };
+  }
+
+  function forEachBlockInScan(frame, cb) {
+    const comps = frame.comps;
+    if (comps.length === 1) {
+      const c = comps[0];
+      for (let br = 0; br < c.blocksPerColumn; br++)
+        for (let bc = 0; bc < c.blocksPerLine; bc++) cb(c, 0, (br * c.bplMcu + bc) * 64);
+    } else {
+      for (let mr = 0; mr < frame.mcusPerColumn; mr++)
+        for (let mc = 0; mc < frame.mcusPerLine; mc++)
+          comps.forEach((c, ci) => {
+            for (let y = 0; y < c.v; y++) for (let x = 0; x < c.h; x++)
+              cb(c, ci, ((mr * c.v + y) * c.bplMcu + mc * c.h + x) * 64);
+          });
+    }
+  }
+
+  function encode(dec) {
+    const { frame, headerSegments } = dec;
+    const comps = frame.comps;
+    const tblOf = ci => (ci === 0 ? 0 : 1);
+    // 1パス目：頻度
+    const dcF = [new Float64Array(256), new Float64Array(256)], acF = [new Float64Array(256), new Float64Array(256)];
+    const pred = new Int32Array(comps.length);
+    forEachBlockInScan(frame, (c, ci, o) => {
+      const t = tblOf(ci), coef = c.coef;
+      const diff = coef[o] - pred[ci]; pred[ci] = coef[o];
+      dcF[t][bitSize(diff)]++;
+      let run = 0;
+      for (let k = 1; k < 64; k++) {
+        const v = coef[o + ZZ[k]];
+        if (v === 0) { run++; continue; }
+        while (run > 15) { acF[t][0xF0]++; run -= 16; }
+        acF[t][(run << 4) | bitSize(v)]++; run = 0;
+      }
+      if (run > 0) acF[t][0]++;
+    });
+    const nT = comps.length === 1 ? 1 : 2;
+    const dcH = [], acH = [];
+    for (let t = 0; t < nT; t++) { dcH[t] = genOptimal(dcF[t]); acH[t] = genOptimal(acF[t]); }
+
+    // 2パス目：書き出し
+    const out = new ByteWriter(frame.W * frame.H);
+    let acc = 0, nbits = 0;
+    function putBits(code, size) {
+      for (let i = size - 1; i >= 0; i--) {
+        acc = (acc << 1) | ((code >> i) & 1); nbits++;
+        if (nbits === 8) { out.byte(acc); if (acc === 0xFF) out.byte(0); acc = 0; nbits = 0; }
+      }
+    }
+    pred.fill(0);
+    const headerBytes = buildHeader(dec, dcH, acH, nT);
+    forEachBlockInScan(frame, (c, ci, o) => {
+      const t = tblOf(ci), coef = c.coef, dh = dcH[t], ah = acH[t];
+      const diff = coef[o] - pred[ci]; pred[ci] = coef[o];
+      const s = bitSize(diff);
+      putBits(dh.ehufco[s], dh.ehufsi[s]);
+      if (s) putBits(diff < 0 ? diff + (1 << s) - 1 : diff, s);
+      let run = 0;
+      for (let k = 1; k < 64; k++) {
+        const v = coef[o + ZZ[k]];
+        if (v === 0) { run++; continue; }
+        while (run > 15) { putBits(ah.ehufco[0xF0], ah.ehufsi[0xF0]); run -= 16; }
+        const sz = bitSize(v), sym = (run << 4) | sz;
+        putBits(ah.ehufco[sym], ah.ehufsi[sym]);
+        putBits(v < 0 ? v + (1 << sz) - 1 : v, sz);
+        run = 0;
+      }
+      if (run > 0) putBits(ah.ehufco[0], ah.ehufsi[0]);
+    });
+    if (nbits > 0) putBits((1 << (8 - nbits)) - 1, 8 - nbits);
+    const scan = out.result();
+    const res = new Uint8Array(headerBytes.length + scan.length + 2);
+    res.set(headerBytes, 0); res.set(scan, headerBytes.length);
+    res[res.length - 2] = 0xFF; res[res.length - 1] = 0xD9;
+    return res;
+  }
+
+  function ByteWriter(cap) {
+    let buf = new Uint8Array(Math.max(1024, cap >> 2)), n = 0;
+    this.byte = b => {
+      if (n >= buf.length) { const nb = new Uint8Array(buf.length * 2); nb.set(buf); buf = nb; }
+      buf[n++] = b;
+    };
+    this.bytes = arr => { for (const b of arr) this.byte(b); };
+    this.result = () => buf.subarray(0, n);
+  }
+
+  function buildHeader(dec, dcH, acH, nT) {
+    const { frame, headerSegments } = dec;
+    const w = new ByteWriter(4096);
+    const seg = (m, payload) => { w.byte(0xFF); w.byte(m); const L = payload.length + 2; w.byte(L >> 8); w.byte(L & 255); w.bytes(payload); };
+    w.byte(0xFF); w.byte(0xD8);
+    for (const s of headerSegments) w.bytes(s.bytes);
+    // DQT
+    const used = [...new Set(frame.comps.map(c => c.tq))];
+    let ext = false;
+    for (const id of used) {
+      const q = frame.comps.find(c => c.tq === id).q;
+      const p16 = q.some(v => v > 255); if (p16) ext = true;
+      const pl = [(p16 ? 0x10 : 0) | id];
+      for (let k = 0; k < 64; k++) { const v = q[ZZ[k]]; if (p16) pl.push(v >> 8, v & 255); else pl.push(v); }
+      seg(0xDB, pl);
+    }
+    // SOF
+    const sof = [8, frame.H >> 8, frame.H & 255, frame.W >> 8, frame.W & 255, frame.comps.length];
+    for (const c of frame.comps) sof.push(c.id, (c.h << 4) | c.v, c.tq);
+    seg(ext ? 0xC1 : 0xC0, sof);
+    // DHT
+    for (let t = 0; t < nT; t++) {
+      seg(0xC4, [0x00 | t, ...dcH[t].counts, ...dcH[t].vals]);
+      seg(0xC4, [0x10 | t, ...acH[t].counts, ...acH[t].vals]);
+    }
+    // SOS
+    const sos = [frame.comps.length];
+    frame.comps.forEach((c, ci) => { const t = ci === 0 ? 0 : 1; sos.push(c.id, (t << 4) | t); });
+    sos.push(0, 63, 0);
+    seg(0xDA, sos);
+    return w.result().slice();
+  }
+
+  // ---------------- DCT ----------------
+  const COS = new Float64Array(64);
+  for (let x = 0; x < 8; x++) for (let u = 0; u < 8; u++)
+    COS[x * 8 + u] = (u === 0 ? Math.SQRT1_2 : 1) * Math.cos((2 * x + 1) * u * Math.PI / 16) / 2;
+
+  function idctBlock(coef, o, q, out) { // out: Float64Array(64) 画素値 0..255
+    const F = new Float64Array(64), T = new Float64Array(64);
+    for (let i = 0; i < 64; i++) F[i] = coef[o + i] * q[i];
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) {
+      let s = 0; for (let v = 0; v < 8; v++) s += COS[y * 8 + v] * F[v * 8 + u]; T[y * 8 + u] = s;
+    }
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      let s = 0; for (let u = 0; u < 8; u++) s += COS[x * 8 + u] * T[y * 8 + u];
+      const p = Math.round(s + 128); out[y * 8 + x] = p < 0 ? 0 : p > 255 ? 255 : p;
+    }
+  }
+  function fdctBlock(px, coef, o, q) { // px: 64 画素値
+    const T = new Float64Array(64);
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) {
+      let s = 0; for (let x = 0; x < 8; x++) s += COS[x * 8 + u] * (px[y * 8 + x] - 128); T[y * 8 + u] = s;
+    }
+    for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) {
+      let s = 0; for (let y = 0; y < 8; y++) s += COS[y * 8 + v] * T[y * 8 + u];
+      coef[o + v * 8 + u] = Math.round(s / q[v * 8 + u]);
+    }
+  }
+
+  return { decode, encode, idctBlock, fdctBlock, ZZ };
+})();
+
+// ============================================================
+// EXIF（撮影日時・回転）
+// ============================================================
+function readExifInfo(headerSegments) {
+  const res = { orientation: 1, date: null, dateSource: null };
+  const app1 = headerSegments.find(s => s.marker === 0xFFE1 && s.bytes[4] === 0x45 && s.bytes[5] === 0x78 && s.bytes[6] === 0x69 && s.bytes[7] === 0x66);
+  if (!app1) return res;
+  const d = app1.bytes, base = 10; // FF E1 L L "Exif\0\0"
+  try {
+    const le = d[base] === 0x49;
+    const r16 = o => le ? d[base + o] | (d[base + o + 1] << 8) : (d[base + o] << 8) | d[base + o + 1];
+    const r32 = o => (le ? (d[base + o] | (d[base + o + 1] << 8) | (d[base + o + 2] << 16) | (d[base + o + 3] << 24))
+      : ((d[base + o] << 24) | (d[base + o + 1] << 16) | (d[base + o + 2] << 8) | d[base + o + 3])) >>> 0;
+    const readIFD = off => {
+      const n = r16(off), tags = {};
+      for (let i = 0; i < n; i++) {
+        const e = off + 2 + i * 12;
+        tags[r16(e)] = { type: r16(e + 2), count: r32(e + 4), voff: e + 8 };
+      }
+      return tags;
+    };
+    const str = t => {
+      const o = t.count > 4 ? r32(t.voff) : t.voff;
+      let s = ""; for (let i = 0; i < t.count; i++) { const c = d[base + o + i]; if (!c) break; s += String.fromCharCode(c); }
+      return s;
+    };
+    const ifd0 = readIFD(r32(4));
+    if (ifd0[0x0112]) res.orientation = r16(ifd0[0x0112].voff);
+    const parse = s => { const m = /^(\d{4}):(\d{2}):(\d{2})/.exec(s || ""); return m && m[1] !== "0000" ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+    let ex = null;
+    if (ifd0[0x8769]) ex = readIFD(r32(ifd0[0x8769].voff));
+    const cands = [[ex && ex[0x9003], "EXIF撮影日時"], [ex && ex[0x9004], "EXIFデジタル化日時"], [ifd0[0x0132], "EXIF日時"]];
+    for (const [t, src] of cands) {
+      if (!t) continue;
+      const dt = parse(str(t));
+      if (dt) { res.date = dt; res.dateSource = src; break; }
+    }
+  } catch (e) { /* EXIF 破損時は無視 */ }
+  return res;
+}
+
+// ============================================================
+// スタンプ合成（変化したブロックだけ係数を再計算）
+// tile: {w,h,data:RGBA}（表示向き）, margin: px
+// ============================================================
+function applyStamp(dec, orientation, tile, margin) {
+  const { frame } = dec;
+  const { W, H, comps, hmax, vmax } = frame;
+  const o = orientation >= 1 && orientation <= 8 ? orientation : 1;
+  const Dw = o >= 5 ? H : W, Dh = o >= 5 ? W : H;
+  const u0 = Dw - margin - tile.w, v0 = Dh - margin - tile.h;
+  if (u0 < 0 || v0 < 0) throw new Error("画像が小さすぎます");
+  const toDisp = (x, y) => {
+    switch (o) {
+      case 1: return [x, y]; case 2: return [W - 1 - x, y];
+      case 3: return [W - 1 - x, H - 1 - y]; case 4: return [x, H - 1 - y];
+      case 5: return [y, x]; case 6: return [H - 1 - y, x];
+      case 7: return [H - 1 - y, W - 1 - x]; case 8: return [y, W - 1 - x];
+    }
+  };
+  const toStored = (u, v) => {
+    switch (o) {
+      case 1: return [u, v]; case 2: return [W - 1 - u, v];
+      case 3: return [W - 1 - u, H - 1 - v]; case 4: return [u, H - 1 - v];
+      case 5: return [v, u]; case 6: return [v, H - 1 - u];
+      case 7: return [W - 1 - v, H - 1 - u]; case 8: return [W - 1 - v, u];
+    }
+  };
+  const pA = toStored(u0, v0), pB = toStored(u0 + tile.w - 1, v0 + tile.h - 1);
+  const sx0 = Math.min(pA[0], pB[0]), sx1 = Math.max(pA[0], pB[0]) + 1;
+  const sy0 = Math.min(pA[1], pB[1]), sy1 = Math.max(pA[1], pB[1]) + 1;
+  const overlay = (x, y) => { // → [r,g,b,a(0..1)] or null
+    const [u, v] = toDisp(x, y);
+    const tx = u - u0, ty = v - v0;
+    if (tx < 0 || ty < 0 || tx >= tile.w || ty >= tile.h) return null;
+    const i = (ty * tile.w + tx) * 4, a = tile.data[i + 3];
+    return a ? [tile.data[i], tile.data[i + 1], tile.data[i + 2], a / 255] : null;
+  };
+
+  const mcuW = 8 * hmax, mcuH = 8 * vmax;
+  const mx0 = Math.floor(sx0 / mcuW), mx1 = Math.ceil(sx1 / mcuW);
+  const my0 = Math.floor(sy0 / mcuH), my1 = Math.ceil(sy1 / mcuH);
+  const rx0 = mx0 * mcuW, ry0 = my0 * mcuH, RW = (mx1 - mx0) * mcuW, RH = (my1 - my0) * mcuH;
+
+  // 領域の各成分を画素に戻す
+  const planes = comps.map(c => {
+    const pw = (mx1 - mx0) * c.h * 8, ph = (my1 - my0) * c.v * 8;
+    const p = new Float64Array(pw * ph), tmp = new Float64Array(64);
+    for (let by = my0 * c.v; by < my1 * c.v; by++) for (let bx = mx0 * c.h; bx < mx1 * c.h; bx++) {
+      JpegCore.idctBlock(c.coef, (by * c.bplMcu + bx) * 64, c.q, tmp);
+      const ox = (bx - mx0 * c.h) * 8, oy = (by - my0 * c.v) * 8;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) p[(oy + y) * pw + ox + x] = tmp[y * 8 + x];
+    }
+    return { pw, ph, p, fx: hmax / c.h, fy: vmax / c.v };
+  });
+
+  // 画素ごとに合成（変化した画素だけ新しい YCbCr を記録）
+  const changed = new Uint8Array(RW * RH);
+  const newVals = comps.map(() => new Float64Array(RW * RH));
+  const gray = comps.length === 1;
+  for (let y = Math.max(sy0, 0); y < Math.min(sy1, H); y++) for (let x = Math.max(sx0, 0); x < Math.min(sx1, W); x++) {
+    const ov = overlay(x, y);
+    if (!ov) continue;
+    const lx = x - rx0, ly = y - ry0;
+    const val = planes.map(P => P.p[Math.floor(ly / P.fy) * P.pw + Math.floor(lx / P.fx)]);
+    const a = ov[3];
+    if (gray) {
+      const t = 0.299 * ov[0] + 0.587 * ov[1] + 0.114 * ov[2];
+      newVals[0][ly * RW + lx] = a * t + (1 - a) * val[0];
+    } else {
+      const [Y, Cb, Cr] = val;
+      const cl = v => v < 0 ? 0 : v > 255 ? 255 : v;
+      let R = cl(Y + 1.402 * (Cr - 128)), G = cl(Y - 0.344136 * (Cb - 128) - 0.714136 * (Cr - 128)), B = cl(Y + 1.772 * (Cb - 128));
+      R = a * ov[0] + (1 - a) * R; G = a * ov[1] + (1 - a) * G; B = a * ov[2] + (1 - a) * B;
+      newVals[0][ly * RW + lx] = 0.299 * R + 0.587 * G + 0.114 * B;
+      newVals[1][ly * RW + lx] = -0.168736 * R - 0.331264 * G + 0.5 * B + 128;
+      newVals[2][ly * RW + lx] = 0.5 * R - 0.418688 * G - 0.081312 * B + 128;
+    }
+    changed[ly * RW + lx] = 1;
+  }
+
+  // 成分ごと：変化画素を含むブロックだけ再 DCT
+  let replaced = 0;
+  comps.forEach((c, ci) => {
+    const P = planes[ci], px = new Float64Array(64);
+    for (let by = my0 * c.v; by < my1 * c.v; by++) for (let bx = mx0 * c.h; bx < mx1 * c.h; bx++) {
+      const ox = (bx - mx0 * c.h) * 8, oy = (by - my0 * c.v) * 8;
+      let dirty = false;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const sx = ox + x, sy = oy + y;
+        let sum = 0, any = false;
+        for (let dy = 0; dy < P.fy; dy++) for (let dx = 0; dx < P.fx; dx++) {
+          const lx = sx * P.fx + dx, ly = sy * P.fy + dy, i = ly * RW + lx;
+          if (changed[i]) { sum += newVals[ci][i]; any = true; } else sum += P.p[sy * P.pw + sx];
+        }
+        px[y * 8 + x] = any ? sum / (P.fx * P.fy) : P.p[sy * P.pw + sx];
+        if (any) dirty = true;
+      }
+      if (dirty) { JpegCore.fdctBlock(px, c.coef, (by * c.bplMcu + bx) * 64, c.q); replaced++; }
+    }
+  });
+  return { replacedBlocks: replaced, rect: [sx0, sy0, sx1, sy1] };
+}
+
+if (typeof module !== "undefined") module.exports = { JpegCore, readExifInfo, applyStamp };
+
+</script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const settingsKey = "datestamp-settings-v1";
+  const ctrls = ["fmt", "color", "shadow", "size", "margin"];
+  try {
+    const s = JSON.parse(localStorage.getItem(settingsKey) || "{}");
+    for (const k of ctrls) if (k in s) { if ($(k).type === "checkbox") $(k).checked = s[k]; else $(k).value = s[k]; }
+  } catch (e) {}
+  const save = () => { try { const s = {}; for (const k of ctrls) s[k] = $(k).type === "checkbox" ? $(k).checked : $(k).value; localStorage.setItem(settingsKey, JSON.stringify(s)); } catch (e) {} };
+  const showVals = () => { $("sizeVal").textContent = `短辺の ${$("size").value}%`; $("marginVal").textContent = `短辺の ${$("margin").value}%`; };
+  for (const k of ctrls) $(k).addEventListener("input", () => { save(); showVals(); });
+  showVals();
+
+  const logEl = $("log");
+  let first = true;
+  const log = (msg, warn) => {
+    if (first) { logEl.textContent = ""; first = false; }
+    const span = document.createElement("span");
+    if (warn) span.className = "warn";
+    span.textContent = msg + "\n";
+    logEl.appendChild(span); logEl.scrollTop = logEl.scrollHeight;
+  };
+  const resetLog = () => { logEl.textContent = ""; first = false; };
+  const tick = () => new Promise(r => setTimeout(r, 0));
+
+  const pad = n => String(n).padStart(2, "0");
+  function fmtDate(d, f) {
+    return f.replace(/Y|y|M|D|n|j/g, t => ({
+      Y: d.getFullYear(), y: pad(d.getFullYear() % 100), M: pad(d.getMonth() + 1), D: pad(d.getDate()),
+      n: d.getMonth() + 1, j: d.getDate() }[t]));
+  }
+
+  function makeTile(text, short) {
+    const px = Math.max(12, Math.round(short * $("size").value / 100));
+    const font = `bold ${px}px ui-monospace, Menlo, "SF Mono", Consolas, "Hiragino Sans", monospace`;
+    const c = document.createElement("canvas"), ctx = c.getContext("2d");
+    ctx.font = font;
+    const m = ctx.measureText(text);
+    const padPx = Math.max(2, Math.round(px / 6));
+    const left = Math.ceil(m.actualBoundingBoxLeft || 0), right = Math.ceil(m.actualBoundingBoxRight || m.width);
+    const asc = Math.ceil(m.actualBoundingBoxAscent || px * 0.8), desc = Math.ceil(m.actualBoundingBoxDescent || px * 0.2);
+    const sh = $("shadow").checked ? Math.max(1, Math.round(px / 20)) : 0;
+    c.width = left + right + padPx * 2 + sh; c.height = asc + desc + padPx * 2 + sh;
+    ctx.font = font; ctx.textBaseline = "alphabetic";
+    const x = padPx + left, y = padPx + asc;
+    if (sh) { ctx.fillStyle = "rgba(0,0,0,0.43)"; ctx.fillText(text, x + sh, y + sh); }
+    ctx.fillStyle = $("color").value; ctx.fillText(text, x, y);
+    const id = ctx.getImageData(0, 0, c.width, c.height);
+    return { w: c.width, h: c.height, data: id.data };
+  }
+
+  // 1枚処理：Uint8Array → { bytes, info }
+  function processOne(bytes, fallbackDate) {
+    const dec = JpegCore.decode(bytes);
+    const ex = readExifInfo(dec.headerSegments);
+    let date = ex.date, src = ex.dateSource, warn = false;
+    if (!date) { date = new Date(fallbackDate); src = "ファイル日時（EXIFなし）"; warn = true; }
+    const text = fmtDate(date, $("fmt").value);
+    const { W, H } = dec.frame, short = Math.min(W, H);
+    const tile = makeTile(text, short);
+    const margin = Math.round(short * $("margin").value / 100);
+    applyStamp(dec, ex.orientation, tile, margin);
+    const out = JpegCore.encode(dec);
+    return { bytes: out, info: `${text}（${src}）`, warn };
+  }
+
+  async function showPreview(blob) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const cw = Math.min(bmp.width, Math.round(bmp.width * 0.4)), ch = Math.round(cw * 0.35);
+      const cv = $("preview"); cv.width = cw; cv.height = ch;
+      cv.getContext("2d").drawImage(bmp, bmp.width - cw, bmp.height - ch, cw, ch, 0, 0, cw, ch);
+      cv.style.display = "block"; bmp.close && bmp.close();
+    } catch (e) {}
+  }
+
+  const isJpegName = n => /\.(jpe?g|jpe)$/i.test(n);
+
+  // ---------- 保存手段 ----------
+  const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+  let dlCap = null; // claude.ai 上で開いたときの保存機能
+  if (window.claude && window.claude.use) {
+    window.claude.use("downloads").then(d => { dlCap = d; }).catch(() => {});
+  }
+  async function saveFile(name, blob) {
+    if (dlCap) {
+      try { await dlCap.save({ filename: name, data: blob }); return true; }
+      catch (e) { if (e && e.code !== "declined") log(`保存できませんでした（${name}）: ${e.message || e.code}`, true); return false; }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+  }
+
+  // 無圧縮 ZIP（JPEG は再圧縮しても縮まないので無圧縮で十分）。各ファイルの日時は元写真のまま
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function makeZip(items) { // [{name, bytes, mtime}]
+    const enc = new TextEncoder(), parts = [], central = [];
+    let off = 0;
+    const used = new Set();
+    for (const it of items) {
+      let nm = it.name, i = 1;
+      while (used.has(nm)) nm = it.name.replace(/(\.[^.]*)?$/, m => `_${i++}${m}`);
+      used.add(nm);
+      const name = enc.encode(nm), crc = crc32(it.bytes), size = it.bytes.length;
+      const d = new Date(it.mtime);
+      const dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF;
+      const dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, dt, true); lh.setUint16(12, dd, true); lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+      lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      parts.push(lh.buffer, name, it.bytes);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+      ch.setUint16(12, dt, true); ch.setUint16(14, dd, true); ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+      ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+      central.push(ch.buffer, name);
+      off += 30 + name.length + size;
+    }
+    const cdSize = central.reduce((s, p) => s + (p.byteLength ?? p.length), 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, items.length, true); end.setUint16(10, items.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+    return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+  }
+
+  // ---------- ファイル選択モード ----------
+  let outputs = [];
+  $("files").addEventListener("change", async e => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    if (!files.length) return;
+    outputs = [];
+    $("results").innerHTML = ""; ["zipAll", "shareAll", "dlAll"].forEach(id => $(id).classList.add("hide"));
+    resetLog();
+    let ok = 0, ng = 0;
+    for (const f of files) {
+      log(`処理中: ${f.name} …`); await tick();
+      try {
+        if (!isJpegName(f.name) && f.type !== "image/jpeg") throw new Error("JPEG ではありません");
+        const r = processOne(new Uint8Array(await f.arrayBuffer()), f.lastModified);
+        const blob = new Blob([r.bytes], { type: "image/jpeg" });
+        const name = f.name;
+        outputs.push({ name, blob, bytes: r.bytes, mtime: f.lastModified });
+        const a = document.createElement("a"); a.href = "#"; a.textContent = `⬇ ${name}`;
+        a.addEventListener("click", ev => { ev.preventDefault(); saveFile(name, blob); });
+        $("results").appendChild(a);
+        logEl.lastChild.remove();
+        log(`OK: ${f.name} → ${r.info}`, r.warn);
+        ok++;
+        await showPreview(blob);
+      } catch (err) {
+        logEl.lastChild.remove();
+        log(`失敗: ${f.name} … ${err.message}`, true); ng++;
+      }
+    }
+    log(`\n完了: 処理 ${ok} / 失敗 ${ng}`);
+    if (outputs.length) {
+      if (outputs.length > 1) $("zipAll").classList.remove("hide");
+      const sf = outputs.map(o => new File([o.blob], o.name, { type: "image/jpeg" }));
+      if (!dlCap && navigator.canShare && navigator.canShare({ files: sf })) $("shareAll").classList.remove("hide");
+      $("dlAll").classList.remove("hide");
+    }
+  });
+  $("zipAll").addEventListener("click", async () => {
+    const d = new Date(), stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+    await saveFile(`datestamp_${stamp}.zip`, makeZip(outputs));
+  });
+  $("shareAll").addEventListener("click", async () => {
+    const sf = outputs.map(o => new File([o.blob], o.name, { type: "image/jpeg" }));
+    try { await navigator.share({ files: sf }); } catch (e) { if (e.name !== "AbortError") log("共有できませんでした: " + e.message, true); }
+  });
+  $("dlAll").addEventListener("click", async () => {
+    for (const o of outputs) {
+      await saveFile(o.name, o.blob);
+      if (!dlCap) await new Promise(r => setTimeout(r, 400));
+    }
+  });
+
+  // ---------- フォルダモード ----------
+  let inDir = null, outDir = null;
+  if (!window.showDirectoryPicker || inFrame) {
+    $("folderCard").classList.add("hide");
+  } else {
+    const upd = () => { $("runFolder").disabled = !(inDir && outDir); };
+    $("pickIn").onclick = async () => { try { inDir = await showDirectoryPicker({ mode: "read" }); $("inName").textContent = inDir.name; upd(); } catch (e) { if (e.name !== "AbortError") log("フォルダを開けません: " + e.message, true); } };
+    $("pickOut").onclick = async () => { try { outDir = await showDirectoryPicker({ mode: "readwrite" }); $("outName").textContent = outDir.name; upd(); } catch (e) { if (e.name !== "AbortError") log("フォルダを開けません: " + e.message, true); } };
+    $("runFolder").onclick = async () => {
+      if (await inDir.isSameEntry(outDir)) { resetLog(); log("入力と出力が同じフォルダです（上書き防止のため中止）", true); return; }
+      $("runFolder").disabled = true; resetLog();
+      let ok = 0, skip = 0, ng = 0;
+      const entries = [];
+      for await (const [name, h] of inDir.entries()) if (h.kind === "file") entries.push([name, h]);
+      entries.sort((a, b) => a[0].localeCompare(b[0]));
+      for (const [name, h] of entries) {
+        if (!isJpegName(name)) { log(`対象外（JPEG以外）: ${name}`); skip++; continue; }
+        let exists = false;
+        try { await outDir.getFileHandle(name); exists = true; } catch (e) {}
+        if (exists) { log(`スキップ（出力済み）: ${name}`); skip++; continue; }
+        log(`処理中: ${name} …`); await tick();
+        try {
+          const f = await h.getFile();
+          const r = processOne(new Uint8Array(await f.arrayBuffer()), f.lastModified);
+          const oh = await outDir.getFileHandle(name, { create: true });
+          const w = await oh.createWritable(); await w.write(r.bytes); await w.close();
+          logEl.lastChild.remove(); log(`OK: ${name} → ${r.info}`, r.warn); ok++;
+          await showPreview(new Blob([r.bytes], { type: "image/jpeg" }));
+        } catch (err) { logEl.lastChild.remove(); log(`失敗: ${name} … ${err.message}`, true); ng++; }
+      }
+      log(`\n完了: 処理 ${ok} / スキップ ${skip} / 失敗 ${ng}`);
+      $("runFolder").disabled = false;
+    };
+  }
+})();
+</script>
+</body>
+</html>
